@@ -9,10 +9,16 @@ public class MusicPack {
 
     public static class StringMusicPack extends MusicPack {
         public String data;
+        public String extra;
 
         public StringMusicPack(CommandType type, String data) {
+            this(type, data, null);
+        }
+
+        public StringMusicPack(CommandType type, String data, String extra) {
             super(type);
             this.data = data;
+            this.extra = extra;
         }
     }
 
@@ -29,12 +35,18 @@ public class MusicPack {
         public String lyric;
         public String tlyric;
         public String klyric;
+        public String extra;
 
         public LyricMusicPack(String lyric, String tlyric, String klyric) {
+            this(lyric, tlyric, klyric, null);
+        }
+
+        public LyricMusicPack(String lyric, String tlyric, String klyric, String extra) {
             super(CommandType.LYRIC);
             this.lyric = lyric;
             this.tlyric = tlyric;
             this.klyric = klyric;
+            this.extra = extra;
         }
     }
 

@@ -285,6 +285,10 @@ public abstract class BaseSide {
      * @param data 数据
      */
     public final void sendHudInfo(String data) {
+        sendHudInfo(data, null);
+    }
+
+    public final void sendHudInfo(String data, String extra) {
         for (Object player : getPlayers()) {
             String name = getPlayerName(player);
             if (name == null)
@@ -296,7 +300,7 @@ public abstract class BaseSide {
                 HudPosObj obj = HudSave.getOrNew(name);
                 if (!obj.info.enable)
                     continue;
-                send(player, new MusicPack.StringMusicPack(CommandType.INFO, data));
+                send(player, new MusicPack.StringMusicPack(CommandType.INFO, data, extra));
             } catch (Exception e) {
                 AllMusic.log.data("<light_purple>[AllMusic]<red>歌词信息发送出错");
                 e.printStackTrace();

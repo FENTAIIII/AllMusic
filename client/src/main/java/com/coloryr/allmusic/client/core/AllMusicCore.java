@@ -18,6 +18,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.LoggerContext;
 import org.apache.logging.log4j.core.config.Configuration;
 import org.apache.logging.log4j.core.config.LoggerConfig;
+import org.lwjgl.openal.AL10;
 
 import java.io.*;
 import java.nio.IntBuffer;
@@ -52,6 +53,10 @@ public class AllMusicCore {
      */
     private static AllMusicHud hud;
 
+    private static volatile int playerSource = -1;
+    private static volatile boolean playerNeedSource = false;
+    private static volatile int preallocSource = -1;
+
     /**
      * 更新音频缓存
      */
@@ -59,6 +64,37 @@ public class AllMusicCore {
         if (player != null) {
             player.tick();
         }
+        if (playerNeedSource && playerSource == -1) {
+            int src = AL10.alGenSources();
+            if (src != 0) {
+                playerSource = src;
+            }
+        }
+    }
+
+    /**
+     * 从渲染线程获取一个 OpenAL 音源句柄
+     * 供播放器线程调用，阻塞等待渲染线程生成
+     */
+    public static int obtainSource() {
+        int src = preallocSource;
+        if (src > 0) {
+            preallocSource = -1;
+            return src;
+        }
+        playerNeedSource = true;
+        playerSource = -1;
+        for (int i = 0; i < 100 && playerSource == -1; i++) {
+            try {
+                Thread.sleep(10);
+            } catch (InterruptedException e) {
+                break;
+            }
+        }
+        playerNeedSource = false;
+        int ret = playerSource;
+        playerSource = -1;
+        return ret;
     }
 
     /**
@@ -71,6 +107,20 @@ public class AllMusicCore {
             return false;
         }
         return player.isPlay();
+    }
+
+    public static AllMusicHud.HudSnapshot getHudSnapshot() {
+        if (hud == null) {
+            return new AllMusicHud.HudSnapshot();
+        }
+        return hud.getSnapshot();
+    }
+
+    public static float[] getSpectrum() {
+        if (player == null) {
+            return new float[0];
+        }
+        return player.getSpectrum();
     }
 
     public static void init(Path file, AllMusicBridge bridge, IntBuffer source) {
@@ -167,6 +217,10 @@ public class AllMusicCore {
      */
     public static void reload() {
         if (player != null) {
+            int src = AL10.alGenSources();
+            if (src != 0) {
+                preallocSource = src;
+            }
             player.setReload();
         }
     }
@@ -176,6 +230,12 @@ public class AllMusicCore {
      */
     public static void hudUpdate() {
         hud.update();
+    }
+
+    public static void hudResourceUpdate() {
+        if (hud != null) {
+            hud.updateResourcesOnly();
+        }
     }
 
     /**
@@ -200,7 +260,7 @@ public class AllMusicCore {
         switch (pack.type) {
             case LYRIC:
                 MusicPack.LyricMusicPack pack1 = (MusicPack.LyricMusicPack) pack;
-                hud.setLyric(pack1.lyric, pack1.tlyric, pack1.klyric);
+                hud.setLyric(pack1.lyric, pack1.tlyric, pack1.klyric, pack1.extra);
                 break;
             case LYRIC_KTV:
                 MusicPack.LyricKtvMusicPack pack2 = (MusicPack.LyricKtvMusicPack) pack;
@@ -208,7 +268,7 @@ public class AllMusicCore {
                 break;
             case INFO:
                 MusicPack.StringMusicPack pack3 = (MusicPack.StringMusicPack) pack;
-                hud.setInfo(pack3.data);
+                hud.setInfo(pack3.data, pack3.extra);
                 break;
             case PLAY:
                 MusicPack.StringMusicPack pack5 = (MusicPack.StringMusicPack) pack;

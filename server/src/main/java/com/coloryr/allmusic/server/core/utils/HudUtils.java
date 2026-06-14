@@ -6,7 +6,12 @@ import com.coloryr.allmusic.server.core.music.LyricSave;
 import com.coloryr.allmusic.server.core.music.PlayMusic;
 import com.coloryr.allmusic.server.core.objs.config.LimitObj;
 import com.coloryr.allmusic.server.core.objs.message.ARG;
+import com.coloryr.allmusic.server.core.objs.music.LyricItemObj;
+import com.coloryr.allmusic.server.core.objs.music.SongInfoObj;
 import com.coloryr.allmusic.server.core.saves.HudSave;
+
+import java.util.ArrayList;
+import java.util.List;
 
 public class HudUtils {
     /**
@@ -144,7 +149,7 @@ public class HudUtils {
                     .replace(ARG.player, PlayMusic.nowPlayMusic.getCall());
         }
 
-        AllMusic.side.sendHudInfo(info);
+        AllMusic.side.sendHudInfo(info, makeMusicExtra(PlayMusic.nowPlayMusic));
     }
 
     public static void sendHudTime() {
@@ -175,7 +180,68 @@ public class HudUtils {
                     .replace(ARG.lyric, lyric == null ? "" : lyric);
         }
 
-        AllMusic.side.sendHudLyric(new MusicPack.LyricMusicPack(lyr, tran, ktv));
+        AllMusic.side.sendHudLyric(new MusicPack.LyricMusicPack(lyr, tran, ktv, makeLyricExtra(obj)));
+    }
+
+    private static String makeMusicExtra(SongInfoObj music) {
+        if (music == null) {
+            return null;
+        }
+        BlurMusicInfo info = new BlurMusicInfo();
+        info.name = music.getName();
+        info.author = music.getAuthor();
+        info.album = music.getAl();
+        info.alia = music.getAlia();
+        info.call = music.getCall();
+        info.id = music.getID();
+        info.picUrl = music.getPicUrl();
+        return AllMusic.gson.toJson(info);
+    }
+
+    private static String makeLyricExtra(LyricSave lyric) {
+        if (lyric == null) {
+            return null;
+        }
+        List<LyricItemObj> window = lyric.getWindow(PlayMusic.musicNowTime, 5, 5);
+        if (window.isEmpty()) {
+            return null;
+        }
+        BlurLyricWindow data = new BlurLyricWindow();
+        data.lines = new ArrayList<>();
+        long currentStart = lyric.getNow() == null ? Long.MIN_VALUE : lyric.getNow().start;
+        for (int i = 0; i < window.size(); i++) {
+            LyricItemObj item = window.get(i);
+            BlurLyricLine line = new BlurLyricLine();
+            line.lyric = item.lyric == null ? "" : item.lyric;
+            line.tlyric = item.tlyric == null ? "" : item.tlyric;
+            line.time = item.start;
+            data.lines.add(line);
+            if (item.start == currentStart) {
+                data.current = i;
+            }
+        }
+        return AllMusic.gson.toJson(data);
+    }
+
+    private static class BlurMusicInfo {
+        String name;
+        String author;
+        String album;
+        String alia;
+        String call;
+        String id;
+        String picUrl;
+    }
+
+    private static class BlurLyricWindow {
+        int current;
+        List<BlurLyricLine> lines;
+    }
+
+    private static class BlurLyricLine {
+        String lyric;
+        String tlyric;
+        long time;
     }
 
     /**

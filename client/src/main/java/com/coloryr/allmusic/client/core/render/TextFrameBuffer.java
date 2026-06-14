@@ -52,6 +52,7 @@ public abstract class TextFrameBuffer {
         if (isDraw) return;
         long temp = 1;
         for (TextItem item : texts) {
+            if (item.textWidth <= 0) continue;
             temp = lcm(temp, item.textWidth);
         }
         if (offsetX > temp) {

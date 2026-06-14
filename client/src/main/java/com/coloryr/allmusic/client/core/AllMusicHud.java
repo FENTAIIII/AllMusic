@@ -6,6 +6,7 @@ import com.coloryr.allmusic.client.core.render.TextureRender;
 import com.coloryr.allmusic.codec.HudPosObj;
 import com.coloryr.allmusic.codec.HudPosType;
 import com.coloryr.allmusic.codec.KtvLyricObj;
+import com.google.gson.Gson;
 import org.apache.hc.client5.http.classic.methods.HttpGet;
 
 import javax.imageio.ImageIO;
@@ -21,6 +22,7 @@ import java.util.concurrent.*;
  * AllMusic信息显示
  */
 public class AllMusicHud {
+    private static final Gson GSON = new Gson();
     private static final String PG1 = "textures/hud/pg1.png";
     private static final String PG2 = "textures/hud/pg2.png";
     private static final String PG3 = "textures/hud/pg3.png";
@@ -72,6 +74,8 @@ public class AllMusicHud {
     private String lyric = "";
     private String lyricTran = "";
     private String lyricKtv = "";
+    private MusicInfo musicInfo;
+    private LyricWindow lyricWindow;
     private long allTime, nowTime;
     private HudPosObj save;
     private float lyricState = 0.0f;
@@ -251,7 +255,11 @@ public class AllMusicHud {
 
     public void clear() {
         haveImg = false;
+        sourceImage = null;
+        rotateImage = null;
         info = lyric = lyricTran = lyricKtv = "";
+        musicInfo = null;
+        lyricWindow = null;
         allTime = nowTime = 0;
 
         infoNeedUpdate = true;
@@ -298,12 +306,11 @@ public class AllMusicHud {
      */
     private void loadPic(String picUrl) {
         haveImg = false;
+        sourceImage = null;
+        rotateImage = null;
         try {
             while (save == null || imageNeedUpload) {
                 Thread.sleep(200);
-            }
-            if (!save.pic.enable) {
-                return;
             }
 
             HttpGet request = new HttpGet(picUrl);
@@ -387,6 +394,9 @@ public class AllMusicHud {
      * @param save 位置信息
      */
     public void setPos(HudPosObj save) {
+        if (save != null) {
+            save.check();
+        }
         this.save = save;
 
         infoNeedUpdate = true;
@@ -592,20 +602,65 @@ public class AllMusicHud {
         }
     }
 
+    public void updateResourcesOnly() {
+        if (save == null) return;
+        if (imageNeedUpload) {
+            imageNeedUpload = false;
+            updateTexture();
+        }
+    }
+
     public void setInfo(String info) {
+        setInfo(info, null);
+    }
+
+    public void setInfo(String info, String extra) {
         this.info = info;
+        musicInfo = parse(extra, MusicInfo.class);
 
         infoNeedUpdate = true;
     }
 
+    public HudSnapshot getSnapshot() {
+        HudSnapshot snapshot = new HudSnapshot();
+        snapshot.info = info;
+        snapshot.musicInfo = musicInfo;
+        snapshot.lyric = lyric;
+        snapshot.lyricTran = lyricTran;
+        snapshot.lyricKtv = lyricKtv;
+        snapshot.lyricWindow = lyricWindow;
+        snapshot.allTime = allTime;
+        snapshot.nowTime = nowTime;
+        snapshot.lyricState = lyricState;
+        snapshot.hasImage = sourceImage != null;
+        snapshot.sourceImage = sourceImage;
+        return snapshot;
+    }
+
     public void setLyric(String lyric, String tlyric, String ktv) {
+        setLyric(lyric, tlyric, ktv, null);
+    }
+
+    public void setLyric(String lyric, String tlyric, String ktv, String extra) {
         this.lyric = lyric;
         this.lyricTran = tlyric;
         this.lyricKtv = ktv;
+        lyricWindow = parse(extra, LyricWindow.class);
 
         lyricState = 0.0f;
 
         lyricNeedUpdate = true;
+    }
+
+    private static <T> T parse(String data, Class<T> type) {
+        if (data == null || data.isEmpty()) {
+            return null;
+        }
+        try {
+            return GSON.fromJson(data, type);
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     public void setKtv(long time, KtvLyricObj pack2) {
@@ -618,5 +673,40 @@ public class AllMusicHud {
         this.allTime = time;
 
         stateNeedUpdate = true;
+    }
+
+    public static class HudSnapshot {
+        public String info = "";
+        public MusicInfo musicInfo;
+        public String lyric = "";
+        public String lyricTran = "";
+        public String lyricKtv = "";
+        public LyricWindow lyricWindow;
+        public long allTime;
+        public long nowTime;
+        public float lyricState;
+        public boolean hasImage;
+        public byte[] sourceImage;
+    }
+
+    public static class MusicInfo {
+        public String name = "";
+        public String author = "";
+        public String album = "";
+        public String alia = "";
+        public String call = "";
+        public String id = "";
+        public String picUrl = "";
+    }
+
+    public static class LyricWindow {
+        public int current;
+        public LyricLine[] lines;
+    }
+
+    public static class LyricLine {
+        public String lyric = "";
+        public String tlyric = "";
+        public long time;
     }
 }

@@ -39,6 +39,7 @@ public class AllMusicPlayer extends InputStream {
     private BufferedInputStream content;
     private boolean isClose = false;
     private boolean reload = false;
+    private volatile boolean needReload = false;
     private IDecoder decoder;
     private boolean isPlay = false;
     private boolean wait = false;
@@ -49,6 +50,7 @@ public class AllMusicPlayer extends InputStream {
     private long local;
     private boolean isRun;
     private ScheduledExecutorService scheduler;
+    private final float[] spectrum = new float[64];
 
     public AllMusicPlayer(IntBuffer source) {
         try {
@@ -69,6 +71,41 @@ public class AllMusicPlayer extends InputStream {
 
     public boolean isPlay() {
         return isPlay;
+    }
+
+    public float[] getSpectrum() {
+        synchronized (spectrum) {
+            return spectrum.clone();
+        }
+    }
+
+    private void updateSpectrum(BuffPack output) {
+        if (output == null || output.buff == null || output.len < 2) {
+            return;
+        }
+        synchronized (spectrum) {
+            int sampleCount = output.len / 2;
+            int samplesPerBand = Math.max(1, sampleCount / spectrum.length);
+            for (int band = 0; band < spectrum.length; band++) {
+                int start = band * samplesPerBand;
+                int end = Math.min(sampleCount, start + samplesPerBand);
+                long sum = 0;
+                int count = 0;
+                for (int i = start; i < end; i++) {
+                    int byteIndex = i * 2;
+                    if (byteIndex + 1 >= output.len) {
+                        break;
+                    }
+                    int lo = output.buff[byteIndex] & 0xFF;
+                    int hi = output.buff[byteIndex + 1];
+                    short sample = (short) ((hi << 8) | lo);
+                    sum += Math.abs(sample);
+                    count++;
+                }
+                float value = count == 0 ? 0.0f : Math.min(1.0f, (sum / (float) count) / 18000.0f);
+                spectrum[band] = spectrum[band] * 0.72f + value * 0.28f;
+            }
+        }
     }
 
     public void setTime(int time) {
@@ -131,12 +168,15 @@ public class AllMusicPlayer extends InputStream {
                 semaphore.acquire();
 
                 if (index == -1) {
-                    index = AL10.alGenSources();
-                    if (index == 0 && source != null) {
-                        index = source.get(0);
-                        if (index == 0) {
-                            AllMusicCore.bridge.sendMessage("音频源创建失败");
-                            return;
+                    index = AllMusicCore.obtainSource();
+                    if (index <= 0) {
+                        if (source != null) {
+                            index = source.get(0);
+                        }
+                        if (index <= 0) {
+                            AllMusicCore.bridge.sendMessage("§c音频源创建失败，无法播放音乐");
+                            index = -1;
+                            continue;
                         }
                     }
                 }
@@ -184,15 +224,17 @@ public class AllMusicPlayer extends InputStream {
                 }
                 reload = false;
                 isClose = false;
+                needReload = false;
 
                 while (true) {
                     try {
-                        if (isClose) break;
+                        if (isClose || needReload) break;
 
                         while (AL10.alGetSourcei(index, AL10.AL_BUFFERS_QUEUED) < AllMusicCore.config.queueSize) {
-                            if (isClose) break;
+                            if (isClose || needReload) break;
                             BuffPack output = decoder.decodeFrame();
                             if (output == null) break;
+                            updateSpectrum(output);
                             ByteBuffer byteBuffer = BufferUtils.createByteBuffer(output.len)
                                     .put(output.buff, 0, output.len);
                             ((Buffer) byteBuffer).flip();
@@ -242,14 +284,31 @@ public class AllMusicPlayer extends InputStream {
                 streamClose();
                 decodeClose();
 
-                while (!isClose && AL10.alGetSourcei(index, AL10.AL_SOURCE_STATE) == AL10.AL_PLAYING) {
-                    Thread.sleep(50);
+                try {
+                    while (!isClose && !needReload && AL10.alGetSourcei(index, AL10.AL_SOURCE_STATE) == AL10.AL_PLAYING) {
+                        Thread.sleep(50);
+                    }
+                } catch (Exception ignored) {
                 }
 
                 if (!reload) {
                     wait = true;
                     if (semaphore1.tryAcquire(500, TimeUnit.MILLISECONDS)) {
                         if (reload) {
+                            try {
+                                AL10.alSourceStop(index);
+                                AL10.alSourcei(index, AL10.AL_BUFFER, AL10.AL_NONE);
+                                int queued = AL10.alGetSourcei(index, AL10.AL_BUFFERS_QUEUED);
+                                while (queued > 0) {
+                                    int buffer = AL10.alSourceUnqueueBuffers(index);
+                                    if (buffer != 0) {
+                                        AL10.alDeleteBuffers(buffer);
+                                    }
+                                    queued--;
+                                }
+                            } catch (Exception ignored) {
+                            }
+                            index = -1;
                             tasks.push(nowTask);
                             semaphore.release();
                             continue;
@@ -267,12 +326,29 @@ public class AllMusicPlayer extends InputStream {
                         }
                         queued--;
                     }
+                    index = -1;
                 } else {
+                    try {
+                        AL10.alSourceStop(index);
+                        AL10.alSourcei(index, AL10.AL_BUFFER, AL10.AL_NONE);
+                        int queued = AL10.alGetSourcei(index, AL10.AL_BUFFERS_QUEUED);
+                        while (queued > 0) {
+                            int buffer = AL10.alSourceUnqueueBuffers(index);
+                            if (buffer != 0) {
+                                AL10.alDeleteBuffers(buffer);
+                            }
+                            queued--;
+                        }
+                    } catch (Exception ignored) {
+                    }
+                    index = -1;
                     tasks.push(nowTask);
                     semaphore.release();
                 }
             } catch (Exception e) {
                 e.printStackTrace();
+                index = -1;
+                isPlay = false;
             }
         }
     }
@@ -375,5 +451,7 @@ public class AllMusicPlayer extends InputStream {
             reload = true;
             isClose = true;
         }
+        needReload = true;
+        index = -1;
     }
 }

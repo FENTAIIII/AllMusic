@@ -102,7 +102,7 @@ public class CoreRenderTarget extends TextFrameBuffer {
         color = color | 0xFF000000;
         graphics.text(font, component, 0, y, color, shadow);
 
-        renderer.render(fogRenderer.getBuffer(FogRenderer.FogMode.NONE), this);
+        renderer.render(fogRenderer.getBuffer(FogRenderer.FogMode.NONE), this.target);
 
         TextItem item = new TextItem(width, font.lineHeight + (shadow ? 1 : 0), y, (float) window.getGuiScale());
         texts.add(item);
@@ -202,6 +202,7 @@ public class CoreRenderTarget extends TextFrameBuffer {
     @Override
     public void draw(float alpha, int x, int y, int maxWidth, HudPosType dir) {
         for (var item : texts) {
+            if (item.textWidth <= 0) continue;
             Point2f point = AllMusicHud.getPos(Math.min(maxWidth, item.textWidth), item.textHeight, x, y, dir);
 
             drawLoop(alpha, point.x, point.y + item.y, 0, item.y, item.textWidth, item.textHeight, maxWidth, offsetX % item.textWidth, item.scale);
@@ -259,7 +260,7 @@ public class CoreRenderTarget extends TextFrameBuffer {
             this.renderState = renderState;
         }
 
-        public void render(GpuBufferSlice fogBuffer, CoreRenderTarget target) {
+        public void render(GpuBufferSlice fogBuffer, RenderTarget renderTarget) {
             var profiler = Profiler.get();
             if (this.renderState.panoramaRenderState != null) {
                 this.cubeMap.render(10.0F, this.renderState.panoramaRenderState.spin());
@@ -322,7 +323,7 @@ public class CoreRenderTarget extends TextFrameBuffer {
                 meshToDraw.close();
             }
             profiler.popPush("allmusic text draw");
-            this.draw(fogBuffer, target);
+            this.draw(fogBuffer, renderTarget);
             profiler.popPush("allmusic text vertexBufferRotate");
 
             for (MappableRingBuffer buffer : this.vertexBuffers.values()) {
@@ -339,14 +340,14 @@ public class CoreRenderTarget extends TextFrameBuffer {
             }
         }
 
-        private void draw(GpuBufferSlice fogBuffer, CoreRenderTarget target) {
+        private void draw(GpuBufferSlice fogBuffer, RenderTarget renderTarget) {
             if (!this.draws.isEmpty()) {
                 var minecraft = Minecraft.getInstance();
                 var windowState = minecraft.gameRenderer.getGameRenderState().windowRenderState;
-                this.guiProjection.setupOrtho(1000.0F, 11000.0F, (float) target.target.width / (float) windowState.guiScale,
-                        (float) target.target.height / (float) windowState.guiScale, true);
+                this.guiProjection.setupOrtho(1000.0F, 11000.0F, (float) renderTarget.width / (float) windowState.guiScale,
+                        (float) renderTarget.height / (float) windowState.guiScale, true);
                 RenderSystem.setProjectionMatrix(this.guiProjectionMatrixBuffer.getBuffer(this.guiProjection), ProjectionType.ORTHOGRAPHIC);
-                var mainRenderTarget = target.target;
+                var mainRenderTarget = renderTarget;
                 int maxIndexCount = 0;
 
                 for (var draw : this.draws) {
@@ -502,5 +503,76 @@ public class CoreRenderTarget extends TextFrameBuffer {
                 this.mesh.close();
             }
         }
+    }
+
+    public static void renderTextToTexture(TextureTarget target, String text, int x, int y, int color, float scale) {
+        renderTextToTexture(target, text, x, y, color, scale, true);
+    }
+
+    public static void renderTextToTexture(TextureTarget target, String text, int x, int y, int color, float scale, boolean shadow) {
+        var minecraft = Minecraft.getInstance();
+        var state = new GuiRenderState();
+        var fog = new FogRenderer();
+        var renderer = new GuiRenderer(state);
+        var extractor = new GuiGraphicsExtractor(minecraft, state, 0, 0);
+        extractor.pose().scale(scale, scale);
+        extractor.text(minecraft.font, Component.literal(text), x, y, color, shadow);
+
+        RenderSystem.backupProjectionMatrix();
+        renderer.render(fog.getBuffer(FogRenderer.FogMode.NONE), target);
+        RenderSystem.restoreProjectionMatrix();
+
+        renderer.close();
+        fog.close();
+    }
+
+    public static void renderTextLinesToTexture(TextureTarget target, String[] lines, int[] colors, int x, int y,
+                                                int lineGap, float scale, boolean shadow) {
+        var minecraft = Minecraft.getInstance();
+        var state = new GuiRenderState();
+        var fog = new FogRenderer();
+        var renderer = new GuiRenderer(state);
+        var extractor = new GuiGraphicsExtractor(minecraft, state, 0, 0);
+        extractor.pose().scale(scale, scale);
+
+        int lineHeight = minecraft.font.lineHeight + lineGap;
+        for (int i = 0; i < lines.length; i++) {
+            int color = i < colors.length ? colors[i] : 0xFFFFFFFF;
+            extractor.text(minecraft.font, Component.literal(lines[i]), x, y + lineHeight * i, color, shadow);
+        }
+
+        RenderSystem.backupProjectionMatrix();
+        renderer.render(fog.getBuffer(FogRenderer.FogMode.NONE), target);
+        RenderSystem.restoreProjectionMatrix();
+
+        renderer.close();
+        fog.close();
+    }
+
+    public static void renderTextToTexture(TextureTarget target, String text, int x, int y, int color) {
+        renderTextToTexture(target, text, x, y, color, 1f);
+    }
+
+    public static void downsample(TextureTarget source, TextureTarget dest, ProjectionMatrixBuffer projBuf) {
+        var minecraft = Minecraft.getInstance();
+        float guiScale = (float) minecraft.getWindow().getGuiScale();
+
+        RenderSystem.backupProjectionMatrix();
+        var projection = new Projection();
+        projection.setupOrtho(1000.0F, 11000.0F, source.width / guiScale, source.height / guiScale, true);
+        RenderSystem.setProjectionMatrix(projBuf.getBuffer(projection), ProjectionType.ORTHOGRAPHIC);
+
+        var transforms = RenderSystem.getDynamicUniforms().writeTransform(
+                new Matrix4f(), new Vector4f(1, 1, 1, 1), new Vector3f(), new Matrix4f());
+
+        try (var pass = RenderSystem.getDevice().createCommandEncoder().createRenderPass(
+                () -> "downsample", dest.getColorTextureView(), OptionalInt.empty())) {
+            pass.setPipeline(RenderPipelines.GUI_TEXTURED);
+            pass.bindTexture("Sampler0", source.getColorTextureView(),
+                    RenderSystem.getSamplerCache().getRepeat(FilterMode.LINEAR));
+            pass.setUniform("DynamicTransforms", transforms);
+            pass.draw(4, 0);
+        }
+        RenderSystem.restoreProjectionMatrix();
     }
 }

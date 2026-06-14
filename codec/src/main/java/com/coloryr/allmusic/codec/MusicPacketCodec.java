@@ -24,12 +24,14 @@ public class MusicPacketCodec {
             case PLAY:
                 MusicPack.StringMusicPack pack1 = (MusicPack.StringMusicPack) pack;
                 writeString(buf, pack1.data);
+                writeOptionalString(buf, pack1.extra);
                 break;
             case LYRIC:
                 MusicPack.LyricMusicPack pack2 = (MusicPack.LyricMusicPack) pack;
                 writeString(buf, pack2.lyric);
                 writeString(buf, pack2.tlyric);
                 writeString(buf, pack2.klyric);
+                writeOptionalString(buf, pack2.extra);
                 break;
             case LYRIC_KTV:
                 MusicPack.LyricKtvMusicPack pack3 = (MusicPack.LyricKtvMusicPack) pack;
@@ -65,15 +67,40 @@ public class MusicPacketCodec {
         buf.writeBytes(temp);
     }
 
+    private static void writeOptionalString(ByteBuf buf, String text) {
+        if (text != null) {
+            writeString(buf, text);
+        }
+    }
+
     private static String readString(ByteBuf buf) {
         int size = buf.readInt();
+        if (size < 0 || size > buf.readableBytes()) {
+            throw new IllegalArgumentException("Invalid string length: " + size);
+        }
         byte[] temp = new byte[size];
         buf.readBytes(temp);
 
         return new String(temp, StandardCharsets.UTF_8);
     }
 
+    private static String readOptionalString(ByteBuf buf) {
+        if (buf.readableBytes() <= 0) {
+            return null;
+        }
+        return readString(buf);
+    }
+
     public static MusicPack decode(ByteBuf buf) {
+        try {
+            return decode0(buf);
+        } catch (Exception e) {
+            buf.clear();
+            return new MusicPack(CommandType.STOP);
+        }
+    }
+
+    private static MusicPack decode0(ByteBuf buf) {
         byte type = buf.readByte();
         if (type >= types.length || type < 0) {
             buf.clear();
@@ -86,10 +113,10 @@ public class MusicPacketCodec {
             case PLAY:
             case IMG:
             case HUD_DATA:
-                pack = new MusicPack.StringMusicPack(type1, readString(buf));
+                pack = new MusicPack.StringMusicPack(type1, readString(buf), readOptionalString(buf));
                 break;
             case LYRIC:
-                pack = new MusicPack.LyricMusicPack(readString(buf), readString(buf), readString(buf));
+                pack = new MusicPack.LyricMusicPack(readString(buf), readString(buf), readString(buf), readOptionalString(buf));
                 break;
             case LYRIC_KTV:
                 KtvLyricObj ktv = null;
